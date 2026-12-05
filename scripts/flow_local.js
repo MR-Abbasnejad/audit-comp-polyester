@@ -2,7 +2,8 @@
 //
 // Runs one deposit and one withdrawal on the deployment of deploy_local.js, on the in-process Hardhat network only.
 // SToken transfers on the same network play the source and destination chain. The relayer, validator and executor
-// steps are done directly by test accounts, without the off-chain checks.
+// steps are done directly by test accounts, without the off-chain checks. Deposit votes go through ValidationBatchRouter as
+// signed votes; withdrawal votes call ZipperEndpoint directly. test/flow.test.js runs the same flow.
 const assert = require('node:assert/strict');
 const { ethers } = require('hardhat');
 const { deployLocal, encodeText, send } = require('./deploy_local');
@@ -10,18 +11,45 @@ const { deployLocal, encodeText, send } = require('./deploy_local');
 const VALIDATION_APPROVED = 1n;
 const EXECUTION_DISTRIBUTED = 2n;
 const NO_REASON = 0;
+const VOTE_DEADLINE_SECONDS = 10 * 60;
 
 const DEPOSIT_AMOUNT = '100';
 const WITHDRAW_AMOUNT = '50';
 
 const toZAmount = (amount) => ethers.parseUnits(amount, 18);
 
-// Two thirds of the quorum threshold (4) approve a request, so three votes are enough.
-const approve = async ({ endpoint }, validators, requestId) => {
-  for (const validator of validators.slice(0, 3)) {
-    await send(endpoint.connect(validator).validateRequest(requestId, true, NO_REASON));
-  }
+const assertApproved = async ({ endpoint }, requestId) =>
   assert.equal((await endpoint.validationStatuses(requestId)).status, VALIDATION_APPROVED);
+
+// Two thirds of the quorum threshold (4) approve a request, so three votes are enough.
+const approve = async (contracts, validators, requestId) => {
+  for (const validator of validators.slice(0, 3)) {
+    await send(contracts.endpoint.connect(validator).validateRequest(requestId, true, NO_REASON));
+  }
+  await assertApproved(contracts, requestId);
+};
+
+// Validators sign their votes and any account can relay them; the router checks each signature.
+const approveBySignature = async (contracts, validators, relayingAccount, requestId) => {
+  const { validationBatchRouter } = contracts;
+  const { chainId } = await ethers.provider.getNetwork();
+  const { timestamp } = await ethers.provider.getBlock('latest');
+  const domain = { name: 'ValidationBatchRouter', version: '1.0.0', chainId, verifyingContract: validationBatchRouter.target };
+  const types = {
+    ValidationVote: [
+      { name: 'requestId', type: 'uint256' },
+      { name: 'accept', type: 'bool' },
+      { name: 'deadline', type: 'uint256' },
+      { name: 'reasonCode', type: 'uint16' },
+    ],
+  };
+  const vote = { requestId, accept: true, deadline: timestamp + VOTE_DEADLINE_SECONDS, reasonCode: NO_REASON };
+  const votes = [];
+  for (const validator of validators.slice(0, 3)) {
+    votes.push({ ...vote, signature: await validator.signTypedData(domain, types, vote) });
+  }
+  await send(validationBatchRouter.connect(relayingAccount).validateRequestsBySig(votes, true));
+  await assertApproved(contracts, requestId);
 };
 
 const assertDistributed = async ({ endpoint }, requestId) =>
@@ -52,7 +80,7 @@ const runDeposit = async ({ accounts, contracts, sToken, zToken, uAssetId, chain
     sourceHashIndex: 0,
   };
   await send(depositBatchRouter.connect(relayer).reqDepositZTokens([request], true));
-  await approve(contracts, validators, requestId);
+  await approveBySignature(contracts, validators, user, requestId);
   await send(endpoint.connect(executor).executeRequests([requestId], true));
   await assertDistributed(contracts, requestId);
 
@@ -128,7 +156,11 @@ const main = async () => {
   await assertBacked(deployment);
 };
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+module.exports = { runDeposit, runWithdrawal, assertBacked };
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

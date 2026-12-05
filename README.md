@@ -1,6 +1,6 @@
 # polyester.contracts-core
 
-Solidity source of the Polychain contracts behind Zipper bridge deposits and withdrawals, the `FundingAccount` uAsset ledger and its `GuardRegistry` approvals. The repository contains the contract source, the configuration needed to compile it, and scripts for a local deployment; tests, live deployment scripts and network configuration are maintained separately.
+Solidity source of the Polychain contracts behind Zipper bridge deposits and withdrawals, the `FundingAccount` uAsset ledger and its `GuardRegistry` approvals. The repository contains the contract source, the configuration needed to compile it, and scripts and an example test for a local deployment; the full test suite, live deployment scripts and network configuration are maintained separately.
 
 ## Contracts
 
@@ -12,6 +12,7 @@ Solidity source of the Polychain contracts behind Zipper bridge deposits and wit
 | `src/active/bridge/ZipperFactoryToken.sol` | zToken creation, and zToken mint and burn for bridge requests |
 | `src/active/bridge/ZipperFactoryChain.sol` | Supported chains and address encoding and validation |
 | `src/active/bridge/DepositBatchRouter.sol` | Batched submission of deposit requests |
+| `src/active/bridge/ValidationBatchRouter.sol` | Relay of validator-signed votes to `ZipperEndpoint` |
 | `src/active/bridge/ZipperFactoryVault.sol` | Vault registry |
 | `src/active/bridge/ZipperFactorySubVault.sol` | Sub-vault registry |
 | `src/active/tokens/ZToken.sol` | The zToken ERC-20 |
@@ -39,12 +40,14 @@ The scripts run on the in-process Hardhat network only and refuse any other netw
 ```bash
 yarn deploy:local
 yarn flow:local
+yarn test
 ```
 
-- `scripts/deploy_local.js` deploys and links the contracts, registers one EVM chain with its address family, deploys an `SToken` as its source token, and creates and configures the zToken. It exports `deployLocal()`, which returns the accounts, the contracts and the configured values, so a Hardhat test can start from a fresh deployment.
-- `scripts/flow_local.js` runs one deposit, from the source transfer to the uAsset credit, and one withdrawal, from `withdrawToChain` to the burn, and checks the resulting balances.
+- `scripts/deploy_local.js` deploys and links the contracts, including `ValidationBatchRouter`, registers one EVM chain with its address family, deploys an `SToken` as its source token, and creates and configures the zToken. It exports `deployLocal()`, which returns the accounts, the contracts and the configured values, so a Hardhat test can start from a fresh deployment.
+- `scripts/flow_local.js` runs one deposit, from the source transfer to the uAsset credit, and one withdrawal, from `withdrawToChain` to the burn, and checks the resulting balances. Deposit votes go through `ValidationBatchRouter` as signed votes; withdrawal votes call `validateRequest` on `ZipperEndpoint`.
+- `test/flow.test.js` runs the same flow as a Hardhat test that starts from `deployLocal()`. Proof-of-concept tests follow the same pattern.
 
-Test accounts take the relayer, validator and executor steps directly, without the off-chain checks. Validators vote with `validateRequest`. Each proxy has its own `ProxyAdmin`.
+Test accounts take the relayer, validator and executor steps directly, without the off-chain checks. Each proxy has its own `ProxyAdmin`.
 
 ## Security
 

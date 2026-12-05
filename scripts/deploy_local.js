@@ -1,6 +1,6 @@
 // yarn deploy:local
 //
-// Deploys and links the bridge contracts, registers one EVM chain and creates the zToken of a test source token.
+// Deploys and links the bridge contracts, including the validator vote router, registers one EVM chain and creates the zToken of a test source token.
 // Runs on the in-process Hardhat network only. Tests can call deployLocal() for a fresh deployment.
 //
 // Each proxy gets its own ProxyAdmin (OpenZeppelin 5.1.0); on testnet the proxies share one.
@@ -80,6 +80,7 @@ const deployContracts = async ({ deployer }) => {
     factoryFee.target,
   ]);
   const depositBatchRouter = await deployProxy(deployer, 'DepositBatchRouter', [endpoint.target, MAX_BATCH_SIZE]);
+  const validationBatchRouter = await deployProxy(deployer, 'ValidationBatchRouter', [endpoint.target]);
   const fundingAccount = await deployProxy(deployer, 'FundingAccount');
   const guardRegistry = await ethers.deployContract('GuardRegistry');
   await guardRegistry.waitForDeployment();
@@ -93,6 +94,7 @@ const deployContracts = async ({ deployer }) => {
     factorySubVault,
     endpoint,
     depositBatchRouter,
+    validationBatchRouter,
     fundingAccount,
     guardRegistry,
   };
@@ -100,7 +102,7 @@ const deployContracts = async ({ deployer }) => {
 
 const linkContracts = async ({ deployer, relayer, executor, feeRecipient, validators, retirer }, contracts) => {
   const { factoryToken, factoryKey, factoryFee, factoryVault, factorySubVault, endpoint } = contracts;
-  const { depositBatchRouter, fundingAccount, guardRegistry } = contracts;
+  const { depositBatchRouter, validationBatchRouter, fundingAccount, guardRegistry } = contracts;
 
   await send(factoryToken.grantRole(role('CREATE_TOKEN_ROLE'), deployer.address));
   await send(factoryToken.grantRole(role('MINT_TOKEN_ROLE'), endpoint.target));
@@ -120,6 +122,7 @@ const linkContracts = async ({ deployer, relayer, executor, feeRecipient, valida
   await send(endpoint.grantRole(role('REFUND_DEPOSIT_ROLE'), executor.address));
   await send(endpoint.grantRole(role('REFUND_WITHDRAW_ROLE'), executor.address));
   await send(endpoint.grantRole(role('VALIDATOR_MANAGER_ROLE'), deployer.address));
+  await send(endpoint.grantRole(role('VALIDATION_ROUTER_ROLE'), validationBatchRouter.target));
   const validatorAddresses = validators.map(({ address }) => address);
   await send(endpoint.setValidator(validatorAddresses, true));
   await send(endpoint.setValidationQuorumThreshold(validatorAddresses.length));
@@ -206,8 +209,8 @@ const deployLocal = async () => {
 const main = async () => {
   const { contracts, sToken, zToken, uAssetId, chainId } = await deployLocal();
   console.log(`Chain ${chainId} registered: ${CHAIN_CONFIG.chainName}`);
-  for (const [name, { target }] of Object.entries({ ...contracts, sToken, zToken })) console.log(name.padEnd(20), target);
-  console.log('uAssetId'.padEnd(20), uAssetId);
+  for (const [name, { target }] of Object.entries({ ...contracts, sToken, zToken })) console.log(name.padEnd(22), target);
+  console.log('uAssetId'.padEnd(22), uAssetId);
 };
 
 module.exports = { deployLocal, encodeText, send };
